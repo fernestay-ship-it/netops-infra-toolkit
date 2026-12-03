@@ -1,0 +1,116 @@
+name: CI/CD Pipeline - Aseguramiento de Calidad
+
+on:
+  push:
+    branches: [ "develop" ]
+  pull_request:
+    branches: [ "main" ]
+
+permissions:
+  contents: read
+  security-events: write
+  pull-requests: read
+
+jobs:
+  # 1. Construcción de imagen y pruebas unitarias dentro del contenedor
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout del código
+        uses: actions/checkout@v4
+
+      - name: Construir imagen Docker
+        run: docker build -t netops-toolkit:test .
+
+      - name: Ejecutar pruebas unitarias dentro del contenedor
+        run: docker run --rm netops-toolkit:test npm test
+
+  # 2. Análisis de Calidad y Seguridad (SonarCloud, Snyk, Docker Scout)
+  security-and-quality:
+    runs-on: ubuntu-latest
+    needs: build-and-test
+    steps:
+      - name: Checkout del código
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Instalar dependencias y generar cobertura para SonarCloud
+        if: github.event_name == 'pull_request' && github.base_ref == 'main'
+        run: |
+          npm ci
+          npm run test:coverage
+
+      - name: Análisis estático con SonarCloud
+        if: github.event_name == 'pull_request' && github.base_ref == 'main'
+        uses: SonarSource/sonarcloud-github-action@master
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
+      - name: Análisis con Snyk
+        if: github.event_name == 'pull_request' && github.base_ref == 'main'
+        uses: snyk/actions/node@master
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+        with:
+          args: --severity-threshold=critical
+
+      - name: Construir imagen para Docker Scout
+        run: docker build -t ${{ secrets.DOCKERHUB_USERNAME }}/netops-toolkit:latest .
+
+      - name: Login en Docker Hub para Scout
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Análisis con Docker Scout (bloquea en críticos)
+        uses: docker/scout-action@v1
+        with:
+          command: cves
+          image: ${{ secrets.DOCKERHUB_USERNAME }}/netops-toolkit:latest
+          only-severities: critical
+          exit-code: true
+
+  # 3. GitHub Advanced Security (Dependencias y CodeQL)
+  github-advanced-security:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout del código
+        uses: actions/checkout@v4
+
+      - name: Revisión de dependencias
+        if: github.event_name == 'pull_request'
+        uses: actions/dependency-review-action@v4
+        with:
+          fail-on-severity: critical
+
+      - name: Inicializar CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: javascript-typescript
+
+      - name: Ejecutar análisis CodeQL
+        uses: github/codeql-action/analyze@v3
+
+  # 4. Publicación en Docker Hub (solo si todo lo anterior pasa)
+  publish-docker:
+    runs-on: ubuntu-latest
+    needs: [build-and-test, security-and-quality, github-advanced-security]
+    steps:
+      - name: Checkout del código
+        uses: actions/checkout@v4
+
+      - name: Login en Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Construir y subir imagen a Docker Hub
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          push: true
+          tags: ${{ secrets.DOCKERHUB_USERNAME }}/netops-toolkit:latest
