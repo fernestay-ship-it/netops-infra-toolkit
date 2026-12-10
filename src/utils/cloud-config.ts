@@ -1,22 +1,29 @@
-/**
- * Configuración de acceso a la nube.
- *
- * NOTA: las credenciales de este archivo están hardcodeadas directamente
- * en el código fuente. Esto es una mala práctica real que un escáner de
- * secretos (GitHub Advanced Security / Snyk) debiera detectar.
- *
- * El accessKeyId de ejemplo corresponde al valor ficticio que la propia
- * documentación de AWS usa para ilustrar el formato de una Access Key
- * (AKIAIOSFODNN7EXAMPLE) y no corresponde a una credencial real ni activa.
- */
-export const CLOUD_CONFIG = {
-  provider: 'aws',
-  region: 'us-east-1',
-  accessKeyId: 'AKIAIOSFODNN7EXAMPLE',
-  secretAccessKey: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
-};
+export interface CloudConfig {
+  provider: string;
+  region: string;
+  accessKeyId: string;
+  secretAccessKey: string;
+}
+
+export function getCloudConfig(): CloudConfig {
+  return {
+    provider: process.env.CLOUD_PROVIDER ?? 'aws',
+    region: process.env.AWS_REGION ?? 'us-east-1',
+    accessKeyId: process.env.AWS_ACCESS_KEY_ID ?? '',
+    secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY ?? '',
+  };
+}
 
 export function getDatabaseConnectionString(): string {
-  const dbPassword = 'SuperSecret123!';
-  return `postgres://admin:${dbPassword}@db.internal:5432/infra`;
+  const dbUser = process.env.DB_USER ?? 'admin';
+  const dbPassword = process.env.DB_PASSWORD;
+  const dbHost = process.env.DB_HOST ?? 'db.internal';
+  const dbPort = process.env.DB_PORT ?? '5432';
+  const dbName = process.env.DB_NAME ?? 'infra';
+
+  if (!dbPassword) {
+    throw new Error('La variable de entorno DB_PASSWORD es obligatoria');
+  }
+
+  return `postgres://${encodeURIComponent(dbUser)}:${encodeURIComponent(dbPassword)}@${dbHost}:${dbPort}/${dbName}`;
 }

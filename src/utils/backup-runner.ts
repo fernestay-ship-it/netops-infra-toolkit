@@ -1,21 +1,33 @@
-import { exec } from 'child_process';
+import { execFile } from 'child_process';
+import * as path from 'path';
+import { isValidResourceName } from '../validators/resource-name-validator';
 
-/**
- * Ejecuta un respaldo del directorio de datos de un servidor.
- *
- * NOTA: esta función concatena directamente parámetros de entrada dentro
- * de un comando de shell. Un análisis de seguridad de código estático
- * (SAST) debiera marcar esto como una vulnerabilidad de inyección de
- * comandos (OS Command Injection).
- */
-export function runBackupScript(serverName: string, destinationPath: string): void {
-  const command = `tar -czf ${destinationPath}/${serverName}-backup.tar.gz /var/data/${serverName}`;
+const SAFE_PATH_REGEX = /^\/[a-zA-Z0-9_./-]+$/;
 
-  exec(command, (error, stdout, stderr) => {
+export function runBackupScript(
+  serverName: string,
+  destinationPath: string,
+  onComplete?: (error: Error | null, output?: string) => void
+): void {
+  if (!isValidResourceName(serverName)) {
+    throw new Error(`Nombre de servidor inválido: ${serverName}`);
+  }
+
+  if (!SAFE_PATH_REGEX.test(destinationPath) || destinationPath.includes('..')) {
+    throw new Error(`Ruta de destino inválida o insegura: ${destinationPath}`);
+  }
+
+  const normalizedDest = path.posix.normalize(destinationPath);
+  const archivePath = path.posix.join(normalizedDest, `${serverName}-backup.tar.gz`);
+  const sourcePath = path.posix.join('/var/data', serverName);
+
+  execFile('tar', ['-czf', archivePath, sourcePath], { shell: false }, (error, stdout) => {
     if (error) {
       console.error(`Error al respaldar ${serverName}: ${error.message}`);
+      onComplete?.(error);
       return;
     }
     console.log(stdout);
+    onComplete?.(null, stdout);
   });
 }
